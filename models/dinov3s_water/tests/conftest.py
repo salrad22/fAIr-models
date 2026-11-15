@@ -1,0 +1,108 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.crs import CRS
+from rasterio.transform import from_bounds
+
+CHIP_COUNT = 6
+CHIP_SIZE = 256
+BASE_LON, BASE_LAT, STEP = 85.48, 27.63, 0.001
+_WEST, _SOUTH = BASE_LON, BASE_LAT
+_EAST, _NORTH = BASE_LON + 3 * STEP, BASE_LAT + 2 * STEP
+_GEOMETRY = {
+    "type": "Polygon",
+    "coordinates": [[[_WEST, _SOUTH], [_EAST, _SOUTH], [_EAST, _NORTH], [_WEST, _NORTH], [_WEST, _SOUTH]]],
+}
+_BBOX = [_WEST, _SOUTH, _EAST, _NORTH]
+
+
+def create_toy_data(root: Path) -> dict[str, Path]:
+    chips_dir = root / "chips"
+    chips_dir.mkdir()
+    for i in range(CHIP_COUNT):
+        lon = BASE_LON + (i % 3) * STEP
+        lat = BASE_LAT + (i // 3) * STEP
+        transform = from_bounds(lon, lat, lon + STEP, lat + STEP, CHIP_SIZE, CHIP_SIZE)
+        with rasterio.open(
+            chips_dir / f"OAM-{i}-{i}-19.tif",
+            "w",
+            driver="GTiff",
+            width=CHIP_SIZE,
+            height=CHIP_SIZE,
+            count=3,
+            dtype="uint8",
+            crs=CRS.from_epsg(4326),
+            transform=transform,
+        ) as dst:
+            rng = np.random.default_rng(i)
+            dst.write(rng.integers(0, 255, (3, CHIP_SIZE, CHIP_SIZE), dtype=np.uint8))
+
+    labels_dir = root / "labels"
+    labels_dir.mkdir()
+    features = []
+    for i in range(CHIP_COUNT):
+        lon = BASE_LON + (i % 3) * STEP
+        lat = BASE_LAT + (i // 3) * STEP
+        # Water occupies the SW quadrant of every chip (~25% water fraction).
+        features.append(
+            {
+                "type": "Feature",
+                "properties": {"label": 1},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [lon, lat],
+                            [lon + STEP / 2, lat],
+                            [lon + STEP / 2, lat + STEP / 2],
+                            [lon, lat + STEP / 2],
+                            [lon, lat],
+                        ]
+                    ],
+                },
+            }
+        )
+    (labels_dir / "labels.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+
+    stac_path = root / "dataset-stac-item.json"
+    stac_path.write_text(json.dumps(_build_dataset_stac_item(chips_dir, labels_dir), indent=2))
+    return {"chips": chips_dir, "labels": labels_dir, "dataset_stac_item": stac_path}
+
+
+@pytest.fixture(scope="session")
+def generate_toy_dataset(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    return create_toy_data(tmp_path_factory.mktemp("toy_dinov3_water"))
+
+
+def _build_dataset_stac_item(chips_dir: Path, labels_dir: Path) -> dict[str, Any]:
+    return {
+        "type": "Feature",
+        "stac_version": "1.1.0",
+        "stac_extensions": ["https://stac-extensions.github.io/label/v1.0.1/schema.json"],
+        "id": "toy-dinov3-water",
+        "geometry": _GEOMETRY,
+        "bbox": _BBOX,
+        "properties": {
+            "datetime": "2026-11-15T00:00:00Z",
+            "description": "Toy surface-water dataset",
+            "label:type": "vector",
+            "label:tasks": ["segmentation"],
+            "label:classes": [{"name": "water", "classes": ["yes"]}],
+            "label:description": "Water segmentation labels",
+            "keywords": ["water"],
+            "fair:user_id": "test",
+            "version": "1",
+            "deprecated": False,
+            "license": "CC-BY-4.0",
+            "providers": [{"name": "HOTOSM", "roles": ["producer"], "url": "https://www.hotosm.org"}],
+        },
+        "assets": {
+            "chips-image": {"href": str(chips_dir), "type": "image/tiff", "roles": ["data"]},
+            "labels": {"href": str(labels_dir), "type": "application/geo+json", "roles": ["labels"]},
+        },
+        "links": [],
+    }
