@@ -29,7 +29,7 @@
     "created": "2026-11-15T00:00:00Z",
     "updated": "2026-11-15T00:00:00Z",
     "title": "DINO Water",
-    "description": "Frozen DINOv3 ViT-S/16 (LVD-1689M) encoder with a UperNet decoder for binary surface-water segmentation (rivers, lakes, ponds, reservoirs, flood extent) from very high resolution RGB aerial/satellite imagery. Decoder is being trained on auto-generated OSM water labels over OpenAerialMap and NAIP imagery. Intended for direct inference or decoder fine-tuning on small local OAM + OSM labelled sets, supporting disaster response, flood-extent mapping, and WASH workflows. Predictions are aids for human review, never ground truth.",
+    "description": "Frozen DINOv3 ViT-S/16 (LVD-1689M) encoder with a UperNet decoder for binary surface-water segmentation (rivers, lakes, ponds, reservoirs, flood extent) from very high resolution RGB aerial/satellite imagery. Decoder is trained on human-QC'd OSM water labels over OpenAerialMap imagery. Intended for direct inference or decoder fine-tuning on small local OAM + OSM labelled sets, supporting disaster response, flood-extent mapping, and WASH workflows. Predictions are aids for human review, never ground truth.",
     "mlm:name": "dinov3s-water",
     "mlm:architecture": "ViT-S/16 + UperNet",
     "mlm:tasks": ["semantic-segmentation"],
@@ -47,17 +47,18 @@
     "fair:memory_limit": "6Gi",
     "fair:recommended_zoom": 19,
     "fair:preview": {
-      "center": [85.48, 27.63],
+      "center": [-13.24225, 8.48594],
       "zoom": { "recommended": 19, "min": 14, "max": 22 },
       "imagery": {
-        "url": "https://tiles.openaerialmap.org/62d85d11d8499800053796c1/0/62d85d11d8499800053796c2/{z}/{x}/{y}",
+        "url": "https://tiles.openaerialmap.org/66decb9ecd0baa0001b61ffd/0/66decb9ecd0baa0001b61ffe/{z}/{x}/{y}",
         "type": "tms",
-        "name": "OpenAerialMap - Nepal",
-        "attribution": "OpenAerialMap"
+        "name": "OpenAerialMap - Kroo Bay, Freetown",
+        "attribution": "OpenAerialMap / HOT (CC-BY 4.0)"
       },
-      "place": { "name": "Banepa", "country": "Nepal", "country_code": "NP" }
+      "place": { "name": "Freetown", "country": "Sierra Leone", "country_code": "SL" }
     },
     "keywords": ["water", "semantic-segmentation", "polygon"],
+    "fair:label_geometry_types": ["polygon", "line"],
     "license": "other",
     "version": "1",
     "deprecated": false,
@@ -123,7 +124,8 @@
         },
         "classification:classes": [
           { "name": "background", "value": 0, "description": "Non-water pixels" },
-          { "name": "water", "value": 1, "description": "Surface water (rivers, lakes, ponds, reservoirs, flood extent)" }
+          { "name": "water", "value": 1, "description": "Surface water (rivers, lakes, ponds, reservoirs, flood extent)",
+            "fair:osm_tags": { "natural": ["water"], "water": ["*"], "waterway": ["*"], "landuse": ["reservoir", "basin"] } }
         ],
         "post_processing_function": {
           "format": "python",

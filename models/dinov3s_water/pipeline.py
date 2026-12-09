@@ -66,6 +66,7 @@ def postprocess(
 def predict(session: Any, input_images: dict[str, str], params: dict[str, Any]) -> dict[str, Any]:
     """ONNX inference over a directory of chips; returns water polygons as GeoJSON in WGS84."""
     import rasterio
+    from affine import Affine
     from pyproj import CRS, Transformer
     from rasterio.features import geometry_mask, shapes
     from shapely.geometry import mapping, shape
@@ -84,16 +85,26 @@ def predict(session: Any, input_images: dict[str, str], params: dict[str, Any]) 
         with rasterio.open(chip_path) as src:
             transform = src.transform
             crs = src.crs or CRS.from_epsg(4326)
+            width, height = src.width, src.height
+            # No-data detection runs on the same resized grid the model sees.
+            resized = src.read([1, 2, 3], out_shape=(3, CHIP_SIZE, CHIP_SIZE))
+        # Exact-RGB(0,0,0) is a safe no-data proxy: real dark water/shadow never hits it.
+        nodata = (resized == 0).all(axis=0)
+        # The model consumes a CHIP_SIZE x CHIP_SIZE tensor; scale the geotransform to it
+        # so polygons stay aligned even when the source chip is not CHIP_SIZE pixels.
+        vec_transform = transform * Affine.scale(width / CHIP_SIZE, height / CHIP_SIZE)
         to_wgs84 = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
         logits = session.run(None, {input_name: preprocess(chip_path)})[0][0]
         probability = water_probability(logits)
         mask = postprocess(logits, threshold)
-        for geom, _ in shapes(mask, mask=mask.astype(bool), transform=transform):
-            inside = geometry_mask([geom], out_shape=mask.shape, transform=transform, invert=True)
-            if int(inside.sum()) < min_area_px:
+        mask[nodata] = 0  # no-data regions hallucinate confident water — never vectorize them
+        for geom, _ in shapes(mask, mask=mask.astype(bool), transform=vec_transform):
+            inside = geometry_mask([geom], out_shape=mask.shape, transform=vec_transform, invert=True)
+            valid = inside & ~nodata
+            if int(valid.sum()) < min_area_px:
                 continue
             polygon = shapely_transform(lambda x, y, _z=None, t=to_wgs84: t.transform(x, y), shape(geom))
-            properties = {"class": WATER, "confidence": round(float(probability[inside].mean()), 4)}
+            properties = {"class": WATER, "confidence": round(float(probability[valid].mean()), 4)}
             features.append({"type": "Feature", "properties": properties, "geometry": mapping(polygon)})
     return {"type": "FeatureCollection", "features": features}
 
@@ -152,10 +163,13 @@ def _burn_masks(chips_dir: Path, labels_path: Path, out_dir: Path) -> Path:
     for chip_path in sorted(Path(chips_dir).glob("*.tif")):
         with rasterio.open(chip_path) as src:
             crs = src.crs or CRS.from_epsg(4326)
+            pixel = abs(src.transform.a)
             geoms = label_geoms
             if crs != CRS.from_epsg(4326):
                 to_chip_crs = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
                 geoms = [shapely_transform(to_chip_crs.transform, g) for g in label_geoms]
+            # Line labels (OSM waterways) become thin polygons before rasterising.
+            geoms = [g if g.geom_type not in ("LineString", "MultiLineString") else g.buffer(1.5 * pixel) for g in geoms]
             mask = rasterize(
                 ((g, WATER) for g in geoms),
                 out_shape=(src.height, src.width),
