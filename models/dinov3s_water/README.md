@@ -31,7 +31,7 @@ modest hardware.
 | Component | Source | License |
 | --- | --- | --- |
 | Encoder | [DINOv3 ViT-S/16](https://arxiv.org/abs/2508.10104), LVD-1689M pretraining | DINOv3 License |
-| Decoder | Training on auto-generated OSM water labels (`natural=water`, `waterway=*`, `landuse=reservoir`) rasterised over OpenAerialMap and NAIP imagery. **In progress** — the `checkpoint` asset in `stac-item.json` currently points at the encoder weights and will be replaced by the published decoder checkpoint. | Code Apache-2.0; labels ODbL (© OpenStreetMap contributors); NAIP public domain; OAM per-layer (verify per upload) |
+| Decoder | Trained on human-QC'd OSM water labels (auto-generated from `natural=water`, `waterway=*`, `landuse=reservoir`, corrected through several hand-label review rounds) rasterised over OpenAerialMap imagery. The final checkpoint is a grouped-split retrain; publication to Hugging Face pending. | Code Apache-2.0; labels ODbL (© OpenStreetMap contributors); OAM per-layer (CC-BY layers only, verified per upload) |
 
 Labels are expected as polygons; waterway centre-lines are buffered during
 dataset construction (see the project data recipe) so thin rivers remain
@@ -39,11 +39,31 @@ learnable.
 
 ## Training
 
-`training_pipeline` performs a spatial block split (never random — whole
-OAM tile blocks are held out), fine-tunes the decoder on the train split with
-CE + dice loss, evaluates water-class pixel IoU/precision/recall/F1 on the val
-split, and exports ONNX. Hyperparameters are declared in `stac-item.json`
-under `mlm:hyperparameters`.
+`training_pipeline` performs a spatially grouped block split (never random —
+whole OAM tile blocks are held out, train and val geographically disjoint),
+fine-tunes the decoder on the train split with CE + dice loss, evaluates
+water-class pixel IoU/precision/recall/F1 on the val split, and exports ONNX.
+Hyperparameters are declared in `stac-item.json` under `mlm:hyperparameters`.
+
+## Training & model selection notes
+
+- Decoder-only training on human-QC'd OSM water labels over OpenAerialMap
+  imagery; several label-correction rounds (mislabeled water-in-land,
+  over-wide river buffers, stale labels) preceded the final training run.
+- **Spatial leakage guard:** earlier runs whose validation chips overlapped
+  training regions produced inflated scores. All checkpoints from that regime
+  were **discarded** and training was redone with the grouped, region-disjoint
+  split — the published checkpoint is the product of that clean retrain.
+- Selection happened on AOIs **geographically disjoint from every training
+  region**, including 2–8 cm UAV imagery as a deliberate domain-shift test,
+  compared threshold-matched across 0.4 / 0.5 / 0.6 (calibration can differ
+  between runs; a shared threshold makes comparisons unfair).
+- OSM water labels systematically over-mark (shore objects inside water
+  polygons), so scores against OSM are a **weak reference**: the final pick
+  was made by human review of prediction overlays, not by the metric table.
+- No-data (exact-black) pixels are excluded from the training loss, the
+  metrics, and vectorisation — uniform black tiles otherwise produce
+  confident water hallucinations.
 
 ## Limitations
 
@@ -67,7 +87,10 @@ evaluation runs are complete.
 ## Evaluation plan
 
 - Pixel IoU / precision / recall / F1 on held-out, geographically disjoint
-  OAM and NAIP regions (spatial block split).
+  OAM regions (spatial block split).
+- Bake-off on out-of-region UAV AOIs (2–8 cm GSD, incl. a winter fen and mine
+  pits as domain-shift stress tests), judged by threshold-matched metrics and
+  human review of prediction overlays.
 - Polygon-level quality via `polymetrics` on the held-out reference.
 - A separate flood-event validation set (Copernicus EMS post-disaster
   imagery) that the model never trains on.
@@ -84,10 +107,8 @@ weights are used under the [DINOv3 License](https://github.com/facebookresearch/
 
 ## Status / TODO before PR
 
-- [ ] Train the decoder on the OAM + NAIP dataset build (per project plan)
-- [ ] Handle nodata/nodata-adjacent tiles: FLAIR baseline testing showed uniform
-      gray (mosaic edge) tiles get classified as water with high confidence —
-      `preprocess` must mask or flag nodata pixels before inference
+- [x] Train the decoder on the OAM dataset build — final grouped-split retrain done (checkpoint pending publication)
+- [x] Handle nodata tiles: exact-black pixels masked in `predict` before vectorisation
 - [ ] Publish decoder checkpoint and ONNX to Hugging Face; update the
       `checkpoint` / `model` asset hrefs in `stac-item.json`
 - [ ] Fill in real evaluation metrics (never fabricated) after validation
