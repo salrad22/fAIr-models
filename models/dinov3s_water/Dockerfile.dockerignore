@@ -1,0 +1,7 @@
+*
+!models/dinov3s_water/
+!models/conftest.py
+!models/test_integration.py
+models/dinov3s_water/artifacts/
+models/dinov3s_water/__pycache__/
+models/dinov3s_water/sample/

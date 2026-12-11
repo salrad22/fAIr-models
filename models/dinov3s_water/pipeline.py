@@ -245,7 +245,6 @@ def _model_classes() -> tuple[type, type]:
                 self.bottleneck = nn.Sequential(
                     nn.Conv2d(in_ch + 4 * mid_ch, in_ch, 3, padding=1, bias=False),
                     nn.BatchNorm2d(in_ch),
-                    nn.ReLU(inplace=True),
                 )
 
             def forward(self, x: Any) -> Any:

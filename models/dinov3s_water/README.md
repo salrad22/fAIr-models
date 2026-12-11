@@ -22,9 +22,10 @@ disaster response. Predictions are aids for human review — never ground truth.
   polygons in WGS84 with `class` and `confidence` properties.
 - **Runtime:** ONNX export of the full graph; live serving needs no torch.
 
-The frozen-backbone design keeps fine-tuning cheap (CPU-feasible on small
-sets), suiting both the fAIr platform finetuning loop and contributors on
-modest hardware.
+- Frozen encoder: **26,472,846 float parameters** in the ONNX graph
+  (batch-norm folded); only the decoder trains, which keeps fine-tuning
+  cheap — CPU-feasible on small sets, suited to the fAIr finetuning loop
+  and contributors on modest hardware.
 
 ## Pretrained source
 
